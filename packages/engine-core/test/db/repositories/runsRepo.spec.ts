@@ -99,6 +99,56 @@ describe('runsRepo.getLatestScheduledByTask', () => {
   });
 });
 
+function insertScheduledRun(
+  ctx: TestContext,
+  taskId: string,
+  clientId: string,
+  status: string,
+  errorMessage: string | null,
+  hoursAgo: number
+) {
+  const id = randomUUID();
+  ctx.db
+    .prepare(
+      `INSERT INTO backup_runs (id, task_id, client_id, strategy, status, trigger, error_message, started_at, finished_at, pid)
+       VALUES (?, ?, ?, 'fetch_existing', ?, 'scheduled', ?, strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ? || ' hours'), strftime('%Y-%m-%dT%H:%M:%fZ','now','-' || ? || ' hours'), 1)`
+    )
+    .run(id, taskId, clientId, status, errorMessage, hoursAgo, hoursAgo);
+  return id;
+}
+
+const INTERRUPTED = 'Run interrupted: owning process is no longer alive.';
+
+describe('runsRepo.getLatestScheduledByTask — interrupted runs', () => {
+  it('looks past a run interrupted by a process death, so the scheduler can retry', () => {
+    const ctx = createTestContext();
+    const { task, client } = seedTask(ctx);
+    const older = insertScheduledRun(ctx, task.id, client.id, 'Success', null, 30);
+    insertScheduledRun(ctx, task.id, client.id, 'Failed', INTERRUPTED, 2);
+
+    expect(ctx.runsRepo.getLatestScheduledByTask(task.id)?.id).toBe(older);
+  });
+
+  it('still counts an ordinary Failed run as an attempt', () => {
+    const ctx = createTestContext();
+    const { task, client } = seedTask(ctx);
+    const failed = insertScheduledRun(ctx, task.id, client.id, 'Failed', 'Auth failed', 2);
+
+    expect(ctx.runsRepo.getLatestScheduledByTask(task.id)?.id).toBe(failed);
+  });
+
+  it('stops skipping after 3 interrupted runs in 24h, so a self-killing run cannot loop forever', () => {
+    const ctx = createTestContext();
+    const { task, client } = seedTask(ctx);
+    insertScheduledRun(ctx, task.id, client.id, 'Success', null, 30);
+    insertScheduledRun(ctx, task.id, client.id, 'Failed', INTERRUPTED, 3);
+    insertScheduledRun(ctx, task.id, client.id, 'Failed', INTERRUPTED, 2);
+    const last = insertScheduledRun(ctx, task.id, client.id, 'Failed', INTERRUPTED, 1);
+
+    expect(ctx.runsRepo.getLatestScheduledByTask(task.id)?.id).toBe(last);
+  });
+});
+
 describe('runsRepo.listBackups', () => {
   it('only returns Success/Warning runs that have a file on disk', () => {
     const ctx = createTestContext();

@@ -94,7 +94,7 @@ export interface RunsRepo {
   getLatestByTask(taskId: string): BackupRun | null;
   /** Latest run that actually has a file on disk (Success or Warning) — for showing size/age of the last real backup, distinct from the latest attempt's status. */
   getLatestWithFileByTask(taskId: string): BackupRun | null;
-  /** Latest run initiated by the scheduler (trigger = 'scheduled'), newest first — the due-check's "did the scheduled run already happen today?" signal, deliberately blind to manual runs. */
+  /** Latest run initiated by the scheduler (trigger = 'scheduled'), newest first, ignoring runs interrupted by a process death (up to 3 per 24 h, so they get retried) — the due-check's "did the scheduled run already happen today?" signal, deliberately blind to manual runs. */
   getLatestScheduledByTask(taskId: string): BackupRun | null;
   /** Signatures of Success runs for a task, used to avoid redundant re-downloads. */
   listSuccessfulFileSignatures(taskId: string): SuccessfulFileSignature[];
@@ -107,6 +107,9 @@ export interface RunsRepo {
   /** Real backups only (Success or Warning, with a file on disk) — for a "ver backups" browser, as opposed to Historial's every-attempt view. Paginated; returns `total` so the UI can compute page count. */
   listBackups(opts?: ListBackupsOptions): { runs: BackupRun[]; total: number };
 }
+
+/** Interrupted scheduled runs in 24 h after which the due-check stops retrying them. */
+const MAX_INTERRUPTED_RETRIES = 3;
 
 export interface ListBackupsOptions {
   clientId?: string;
@@ -142,6 +145,16 @@ export function createRunsRepo(db: Database): RunsRepo {
   );
   const getLatestScheduledByTaskStmt = db.prepare<[string], BackupRunRow>(
     `SELECT * FROM backup_runs WHERE task_id = ? AND trigger = 'scheduled' ORDER BY started_at DESC, rowid DESC LIMIT 1`
+  );
+  // Runs killed mid-flight (reboot, update, crash) are marked Failed with this
+  // message by stale-run recovery. They are not a real attempt, so the due-check
+  // should be able to look past them and retry — see getLatestScheduledByTask.
+  const INTERRUPTED_FILTER = `NOT (status = 'Failed' AND error_message LIKE 'Run interrupted:%')`;
+  const getLatestRealScheduledByTaskStmt = db.prepare<[string], BackupRunRow>(
+    `SELECT * FROM backup_runs WHERE task_id = ? AND trigger = 'scheduled' AND ${INTERRUPTED_FILTER} ORDER BY started_at DESC, rowid DESC LIMIT 1`
+  );
+  const countRecentInterruptedScheduledStmt = db.prepare<[string, string], { n: number }>(
+    `SELECT COUNT(*) AS n FROM backup_runs WHERE task_id = ? AND trigger = 'scheduled' AND NOT (${INTERRUPTED_FILTER}) AND started_at >= ?`
   );
   const setStatusStmt = db.prepare('UPDATE backup_runs SET status = ? WHERE id = ?');
   const markProducingStmt = db.prepare(`UPDATE backup_runs SET status = 'Producing' WHERE id = ?`);
@@ -266,7 +279,15 @@ export function createRunsRepo(db: Database): RunsRepo {
     },
 
     getLatestScheduledByTask(taskId) {
-      const row = getLatestScheduledByTaskStmt.get(taskId);
+      // Skip "interrupted" rows so the scheduler retries on its next tick — but
+      // after MAX_INTERRUPTED_RETRIES in 24 h, stop skipping, so a run that
+      // kills its own process every time can't loop forever.
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const interrupted = countRecentInterruptedScheduledStmt.get(taskId, since)?.n ?? 0;
+      const row =
+        interrupted >= MAX_INTERRUPTED_RETRIES
+          ? getLatestScheduledByTaskStmt.get(taskId)
+          : getLatestRealScheduledByTaskStmt.get(taskId);
       return row ? toDomain(row) : null;
     },
 
