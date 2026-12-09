@@ -3,9 +3,40 @@ import type { VaultCredential, VaultItem, VaultItemType, VaultUrl } from 'engine
 import { revealCredential, searchVault } from '../lib/vaultClient';
 import { useVaultStatus } from '../lib/useVaultStatus';
 import { useClipboardAutoClear } from '../lib/useClipboardAutoClear';
-import { IconButton } from './IconButton';
-import { CopyIcon } from './icons';
+import { CopyIcon, CheckCircleIcon } from './icons';
 import { formatAge } from '../lib/format';
+
+function CopyPill({
+  text,
+  title,
+  onPress,
+  disabled,
+  confirmed,
+}: {
+  text: string;
+  title: string;
+  onPress: () => void;
+  disabled?: boolean;
+  confirmed?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      disabled={disabled}
+      onClick={onPress}
+      className="ml-1 flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors disabled:opacity-40"
+      style={{
+        color: confirmed ? 'var(--success)' : 'var(--muted)',
+        borderColor: confirmed ? 'var(--success)' : 'var(--border)',
+      }}
+    >
+      <span className="h-3 w-3 [&>svg]:h-3 [&>svg]:w-3">{confirmed ? <CheckCircleIcon /> : <CopyIcon />}</span>
+      {confirmed ? 'copiado' : text}
+    </button>
+  );
+}
 
 /** Backup-domain figures derived in ClienteDetalle from data it already holds — no new API. */
 export interface ResumenBackupStats {
@@ -164,21 +195,19 @@ export function ClienteResumen({
               <li key={c.id} className="flex items-center gap-1">
                 <span style={{ color: 'var(--muted)' }}>[credencial]</span> {c.name}
                 {c.username && (
-                  <IconButton
-                    icon={<CopyIcon />}
-                    label={copiedKey === `${c.id}-user` ? 'Usuario copiado ✓' : `Copiar usuario (${c.username})`}
+                  <CopyPill
+                    text="usuario"
+                    title={`Copiar usuario (${c.username})`}
                     confirmed={copiedKey === `${c.id}-user`}
                     onPress={() => void copy(c.username!, `${c.id}-user`)}
                   />
                 )}
-                <IconButton
-                  icon={<CopyIcon />}
-                  label={
+                <CopyPill
+                  text="contraseña"
+                  title={
                     locked
                       ? 'Desbloqueá la bóveda para copiar la contraseña'
-                      : copiedKey === `${c.id}-secret`
-                        ? 'Contraseña copiada ✓ (se borra del portapapeles en 30 s)'
-                        : 'Copiar contraseña'
+                      : 'Copiar contraseña (se borra del portapapeles en 30 s)'
                   }
                   disabled={locked}
                   confirmed={copiedKey === `${c.id}-secret`}
