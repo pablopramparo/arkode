@@ -53,6 +53,18 @@ fn engine_cli_path() -> PathBuf {
         .unwrap_or(fallback)
 }
 
+/// Keeps the service log from growing forever: once it passes ~5 MB it is
+/// renamed to `scheduler-service.log.1` (replacing any previous one), so at
+/// most ~10 MB of history is ever kept.
+fn rotate_log_if_big(log_path: &std::path::Path) {
+    const MAX_BYTES: u64 = 5 * 1024 * 1024;
+    if let Ok(meta) = std::fs::metadata(log_path) {
+        if meta.len() > MAX_BYTES {
+            let _ = std::fs::rename(log_path, log_path.with_extension("log.1"));
+        }
+    }
+}
+
 fn log_line(msg: &str) {
     let dir = app_data_dir().join("logs");
     let _ = std::fs::create_dir_all(&dir);
@@ -69,6 +81,7 @@ fn run_one_tick() {
     let dir = app_data_dir().join("logs");
     let _ = std::fs::create_dir_all(&dir);
     let log_path = dir.join("scheduler-service.log");
+    rotate_log_if_big(&log_path);
 
     let stdout = OpenOptions::new().create(true).append(true).open(&log_path).ok();
     let stderr = OpenOptions::new().create(true).append(true).open(&log_path).ok();

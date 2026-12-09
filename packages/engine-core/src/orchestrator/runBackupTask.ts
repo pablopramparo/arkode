@@ -87,9 +87,11 @@ async function hashFile(path: string): Promise<string> {
  * `isStaleInProgressRun` judges dead (see that helper — a bare
  * `process.kill(pid, 0)` isn't enough, since a recycled PID would keep a
  * crashed run stuck forever) is marked Failed so it doesn't block the
- * app-level lock below.
+ * app-level lock below. Omit `taskId` to sweep every task — the scheduler
+ * tick does this so a run killed by a reboot/update doesn't sit on
+ * "Generando" until its own task's next scheduled run.
  */
-function recoverStaleRuns(runsRepo: RunsRepo, taskId: string): void {
+export function recoverStaleRuns(runsRepo: RunsRepo, taskId?: string): void {
   for (const run of runsRepo.listInProgress(taskId)) {
     if (!isStaleInProgressRun(run)) continue;
     runsRepo.markFinished(run.id, 'Failed', { errorMessage: 'Run interrupted: owning process is no longer alive.' });

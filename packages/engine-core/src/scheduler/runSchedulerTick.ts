@@ -3,7 +3,7 @@ import type { RunsRepo } from '../db/repositories/runsRepo.js';
 import type { SettingsRepo } from '../db/repositories/settingsRepo.js';
 import type { FileBackupTasksRepo } from '../fileBackup/db/repositories/fileBackupTasksRepo.js';
 import type { FileBackupRunsRepo } from '../fileBackup/db/repositories/fileBackupRunsRepo.js';
-import type { RunBackupTaskDeps } from '../orchestrator/runBackupTask.js';
+import { recoverStaleRuns, type RunBackupTaskDeps } from '../orchestrator/runBackupTask.js';
 import type { RunFileBackupTaskDeps } from '../fileBackup/orchestrator/runFileBackupTask.js';
 import { runDueTasks } from './runDueTasks.js';
 import { runFileBackupDueTasks } from '../fileBackup/scheduler/runFileBackupDueTasks.js';
@@ -79,6 +79,14 @@ export async function runSchedulerTick(
   let file = EMPTY;
   let maintenance = EMPTY;
   let replication = EMPTY;
+
+  // Reclaim DB-backup runs whose process died (reboot, update, crash) so they
+  // stop showing as "Generando" forever. Cheap: a no-op unless a row is in progress.
+  try {
+    recoverStaleRuns(deps.dbTaskDeps.runsRepo);
+  } catch (err) {
+    phaseErrors.push(`stale-run recovery: ${msg(err)}`);
+  }
 
   try {
     const results = await runDueTasks(deps.tasksRepo.listScheduled(), deps.dbTaskDeps, now);

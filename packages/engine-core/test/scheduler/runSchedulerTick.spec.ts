@@ -73,6 +73,36 @@ describe('runSchedulerTick', () => {
     expect(result.phaseErrors).toEqual([]);
   });
 
+  it('reclaims an orphaned in-progress DB run (dead pid) even when its own task is not due', async () => {
+    const ctx = createTestContext();
+    const client = ctx.clientsRepo.create({ name: 'W', localBasePath: 'D:/Backups/W' });
+    const transport = ctx.transportsRepo.createSsh({
+      clientId: client.id,
+      name: 't',
+      host: 'h',
+      port: 22,
+      username: 'u',
+      privateKeyPath: 'k',
+      remoteCommand: 'x',
+      remoteOutputPathTemplate: '/x',
+    });
+    const task = ctx.tasksRepo.createRemoteDump({ clientId: client.id, name: 'T', dbEngine: 'mysql', transportId: transport.id, remoteCommand: 'x', remoteOutputPathTemplate: '/x' });
+    const run = ctx.runsRepo.create({
+      taskId: task.id,
+      clientId: client.id,
+      strategy: task.strategy,
+      transportId: transport.id,
+      databaseConnectionId: null,
+      pid: 999_999,
+    });
+
+    await runSchedulerTick(tickDeps(ctx), new Date('2026-08-30T12:00:00.000Z'));
+
+    const after = ctx.runsRepo.getById(run.id)!;
+    expect(after.status).toBe('Failed');
+    expect(after.errorMessage).toMatch(/interrupted/i);
+  });
+
   it('runs a due replication target in the replication phase (after backups + maintenance)', async () => {
     const ctx = createTestContext();
     const now = new Date('2026-08-30T12:00:00.000Z');

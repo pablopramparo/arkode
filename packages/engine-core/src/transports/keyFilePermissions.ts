@@ -22,7 +22,12 @@ function buildIcaclsArgs(filePath: string): string[] {
       `Could not resolve the current Windows user (USERDOMAIN/USERNAME env vars) to set permissions on "${filePath}".`
     );
   }
-  return [filePath, '/inheritance:r', '/grant:r', `${domain}\\${user}:M`, `${SID_SYSTEM}:F`, `${SID_ADMINISTRATORS}:F`];
+  const grants = [`${SID_SYSTEM}:F`, `${SID_ADMINISTRATORS}:F`];
+  // A process running as SYSTEM (the scheduler service) reports the machine
+  // account "DOMAIN\\HOST$" as its user, which icacls cannot resolve to a SID —
+  // and SYSTEM already has Full above, so the extra grant is redundant there.
+  if (!user.endsWith('$')) grants.unshift(`${domain}\\${user}:M`);
+  return [filePath, '/inheritance:r', '/grant:r', ...grants];
 }
 
 /**
