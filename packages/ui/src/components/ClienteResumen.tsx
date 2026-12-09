@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { VaultCredential, VaultItem, VaultItemType, VaultUrl } from 'engine-core';
-import { searchVault } from '../lib/vaultClient';
+import { revealCredential, searchVault } from '../lib/vaultClient';
+import { useVaultStatus } from '../lib/useVaultStatus';
+import { useClipboardAutoClear } from '../lib/useClipboardAutoClear';
+import { IconButton } from './IconButton';
+import { CopyIcon } from './icons';
 import { formatAge } from '../lib/format';
 
 /** Backup-domain figures derived in ClienteDetalle from data it already holds — no new API. */
@@ -43,6 +47,28 @@ export function ClienteResumen({
   useEffect(() => {
     void searchVault('', clientId).then((r) => setVault({ credentials: r.credentials, urls: r.urls, items: r.items }));
   }, [clientId]);
+
+  const { status: vaultStatus } = useVaultStatus();
+  const { copy, copiedKey } = useClipboardAutoClear();
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const locked = !vaultStatus?.unlocked;
+
+  // Reveals only at click time and copies straight to the clipboard (auto-cleared
+  // after 30 s) — the secret is never rendered or kept in state.
+  const copySecret = async (c: VaultCredential) => {
+    setCopyError(null);
+    try {
+      const secret = await revealCredential(c.id);
+      const value = secret.password ?? secret.token ?? secret.clientSecret ?? secret.privateKeyPassphrase;
+      if (!value) {
+        setCopyError(`"${c.name}" no tiene una contraseña o token guardado.`);
+        return;
+      }
+      await copy(value, `${c.id}-secret`);
+    } catch (e) {
+      setCopyError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const countItems = (t: VaultItemType) => vault?.items.filter((i) => i.type === t).length ?? 0;
   const favCreds = vault?.credentials.filter((c) => c.favorite) ?? [];
@@ -130,10 +156,34 @@ export function ClienteResumen({
       {(favCreds.length > 0 || favUrls.length > 0 || favItems.length > 0) && (
         <section>
           <h3 className="mb-2 text-sm font-medium">Fijados</h3>
+          {copyError && (
+            <p className="mb-2 text-xs" style={{ color: 'var(--danger)' }}>{copyError}</p>
+          )}
           <ul className="space-y-1 text-sm">
             {favCreds.map((c) => (
-              <li key={c.id}>
+              <li key={c.id} className="flex items-center gap-1">
                 <span style={{ color: 'var(--muted)' }}>[credencial]</span> {c.name}
+                {c.username && (
+                  <IconButton
+                    icon={<CopyIcon />}
+                    label={copiedKey === `${c.id}-user` ? 'Usuario copiado ✓' : `Copiar usuario (${c.username})`}
+                    confirmed={copiedKey === `${c.id}-user`}
+                    onPress={() => void copy(c.username!, `${c.id}-user`)}
+                  />
+                )}
+                <IconButton
+                  icon={<CopyIcon />}
+                  label={
+                    locked
+                      ? 'Desbloqueá la bóveda para copiar la contraseña'
+                      : copiedKey === `${c.id}-secret`
+                        ? 'Contraseña copiada ✓ (se borra del portapapeles en 30 s)'
+                        : 'Copiar contraseña'
+                  }
+                  disabled={locked}
+                  confirmed={copiedKey === `${c.id}-secret`}
+                  onPress={() => void copySecret(c)}
+                />
               </li>
             ))}
             {favUrls.map((u) => (
