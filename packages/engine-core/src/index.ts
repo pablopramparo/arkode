@@ -394,6 +394,13 @@ export type {
 } from './db/repositories/replicationRunsRepo.js';
 export * as rcloneClient from './replication/rcloneClient.js';
 export { extractTokenBlob, resolveRclonePath } from './replication/rcloneClient.js';
+export {
+  buildDriveConfig,
+  getDriveOAuthClient,
+  setDriveOAuthClient,
+  clearDriveOAuthClient,
+} from './replication/driveOAuthClient.js';
+export type { DriveOAuthClient, DriveOAuthClientDeps } from './replication/driveOAuthClient.js';
 export { buildRcloneConfigIni, rcloneRemoteSection } from './replication/rcloneConfig.js';
 export { replicateTarget, resolveRcloneRemote } from './replication/replicateTarget.js';
 export type { ReplicateTargetDeps, ReplicateTargetResult, ReplicateTargetOptions } from './replication/replicateTarget.js';

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { fetchDriveOAuthClient, type DriveOAuthClient } from '../lib/driveOAuthClient';
 import { Button } from '@heroui/react';
 import { Modal } from './Modal';
 import { Spinner } from './Spinner';
@@ -17,6 +18,17 @@ export function PasteTokenModal({ onClose, onSubmit }: { onClose: () => void; on
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // A token only works with the OAuth client that issued it, so the command the
+  // other PC runs has to carry the saved one.
+  const [client, setClient] = useState<DriveOAuthClient | null>(null);
+  useEffect(() => {
+    fetchDriveOAuthClient()
+      .then(setClient)
+      .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
+  }, []);
+  const command = client
+    ? `rclone authorize "drive" "${client.clientId}" "${client.clientSecret}"`
+    : 'rclone authorize "drive"';
   return (
     <Modal title="Pegar token de rclone" onClose={onClose}>
       <p className="mb-2 text-sm" style={{ color: 'var(--muted)' }}>
@@ -27,7 +39,7 @@ export function PasteTokenModal({ onClose, onSubmit }: { onClose: () => void; on
       </p>
       <p className="mb-2 text-sm" style={{ color: 'var(--muted)' }}>
         En esa otra PC (que sí necesita tener <code>rclone</code> instalado), ejecutá{' '}
-        <code>rclone authorize "drive"</code> en una terminal, aprobá el acceso en el navegador que se abre, y pegá
+        <code className="select-all break-all">{command}</code> en una terminal, aprobá el acceso en el navegador que se abre, y pegá
         acá el bloque <code>{'{'}"access_token"...{'}'}</code> que imprime.
       </p>
       <textarea
@@ -191,7 +203,7 @@ export function DriveConnectButtons({
 
   return (
     <>
-      {!connected && canAuthorizeInApp() && (
+      {canAuthorizeInApp() && (
         <>
           <Button
             size="sm"
@@ -210,7 +222,7 @@ export function DriveConnectButtons({
               }
             }}
           >
-            {authorizing ? <Spinner /> : 'Conectar Google Drive'}
+            {authorizing ? <Spinner /> : connected ? 'Reconectar' : 'Conectar Google Drive'}
           </Button>
           <Button size="sm" variant="ghost" className="rounded-full px-3" onPress={() => setShowCopyLink(true)}>
             Copiar enlace en su lugar

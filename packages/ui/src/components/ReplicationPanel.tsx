@@ -253,7 +253,7 @@ function ReplicationSlot({
       </dl>
 
       <div className="mt-3 flex flex-wrap gap-2">
-        {target.provider === 'rclone_drive' && !target.authorized && canAuthorizeInApp() && (
+        {target.provider === 'rclone_drive' && canAuthorizeInApp() && (
           <>
             <Button
               size="sm"
@@ -268,7 +268,7 @@ function ReplicationSlot({
                 })
               }
             >
-              Autorizar con Google
+              {target.authorized ? 'Reconectar' : 'Autorizar con Google'}
             </Button>
             <Button
               size="sm"

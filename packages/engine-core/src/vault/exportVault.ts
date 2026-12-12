@@ -26,6 +26,7 @@ import type { TasksRepo } from '../db/repositories/tasksRepo.js';
 import type { SettingsRepo } from '../db/repositories/settingsRepo.js';
 import type { ReplicationTargetsRepo } from '../db/repositories/replicationTargetsRepo.js';
 import type { VaultBackupTargetsRepo, VaultBackupTarget } from '../db/repositories/vaultBackupTargetsRepo.js';
+import { getDriveOAuthClient, setDriveOAuthClient, type DriveOAuthClient } from '../replication/driveOAuthClient.js';
 import type { FileBackupRepositoriesRepo } from '../fileBackup/db/repositories/fileBackupRepositoriesRepo.js';
 import type { FileBackupTasksRepo } from '../fileBackup/db/repositories/fileBackupTasksRepo.js';
 import type { VaultCredentialsRepo } from '../db/repositories/vaultCredentialsRepo.js';
@@ -171,6 +172,8 @@ interface InnerPayloadV2 extends InnerPayloadV1 {
   vaultBackupTargets?: ExportedVaultBackupTarget[];
   /** Additive v2 extension, same as vaultBackupTargets above — see ExportedPocketState's own doc comment. Absent entirely if Pocket was never configured. */
   pocketSync?: ExportedPocketState;
+  /** Additive v2 extension: the operator's own Google OAuth app, if one was configured. */
+  googleOAuthClient?: DriveOAuthClient;
 }
 
 interface ArkvaultFile {
@@ -304,6 +307,7 @@ export function exportVaultBuffer(deps: VaultBackupDeps): Buffer {
     replicationTargets,
     vaultBackupTargets,
     pocketSync,
+    googleOAuthClient: getDriveOAuthClient({ settingsRepo: deps.settingsRepo, secretStore: deps.secretStore }) ?? undefined,
     toolRegistries: {
       postgres: deps.settingsRepo.get(TOOL_REGISTRY_KEYS.postgres),
       mysql: deps.settingsRepo.get(TOOL_REGISTRY_KEYS.mysql),
@@ -862,6 +866,10 @@ export function importVaultBuffer(deps: VaultBackupDeps, buf: Buffer, password: 
               `Local vault-backup destination "${vbt.path}" was restored DISABLED — check the path exists on this machine, then re-enable it.`
             );
           }
+        }
+
+        if (v2.googleOAuthClient) {
+          setDriveOAuthClient({ settingsRepo: deps.settingsRepo, secretStore: deps.secretStore }, v2.googleOAuthClient);
         }
 
         // 9. tool registries

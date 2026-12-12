@@ -465,7 +465,15 @@ fn extract_rclone_auth_url(line: &str) -> Option<String> {
 async fn rclone_authorize_drive(
   app: tauri::AppHandle,
   no_open_browser: Option<bool>,
+  client_id: Option<String>,
+  client_secret: Option<String>,
 ) -> Result<String, String> {
+  // `rclone authorize drive [client_id client_secret]`
+  let mut auth_args = vec!["authorize".to_string(), "drive".to_string()];
+  if let (Some(id), Some(secret)) = (client_id, client_secret) {
+    auth_args.push(id);
+    auth_args.push(secret);
+  }
   let rclone = app
     .path()
     .resolve("resources/rclone/rclone.exe", tauri::path::BaseDirectory::Resource)
@@ -479,7 +487,7 @@ async fn rclone_authorize_drive(
     // Unchanged proven path: rclone opens the browser, we just wait for it.
     let output = tauri::async_runtime::spawn_blocking(move || {
       std::process::Command::new(&rclone)
-        .args(["authorize", "drive"])
+        .args(&auth_args)
         .output()
     })
     .await
@@ -509,7 +517,8 @@ async fn rclone_authorize_drive(
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let mut child = Command::new(&rclone)
-      .args(["authorize", "drive", "--auth-no-open-browser"])
+      .args(&auth_args)
+      .arg("--auth-no-open-browser")
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())
       .spawn()

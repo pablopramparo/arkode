@@ -90,6 +90,10 @@ import {
   type ReplicationContent,
   type ReplicationProvider,
   type RcloneDriveConfig,
+  buildDriveConfig,
+  getDriveOAuthClient,
+  setDriveOAuthClient,
+  clearDriveOAuthClient,
   resticClient,
   redactSecrets,
   configurePocket,
@@ -1801,9 +1805,9 @@ program
     }
     const token = opts.token
       ? (rcloneClient.extractTokenBlob(opts.token) ?? String(opts.token).trim())
-      : await rcloneClient.rcloneAuthorizeDrive({});
+      : await rcloneClient.rcloneAuthorizeDrive({ ...getDriveOAuthClient({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore }) });
     JSON.parse(token); // validate
-    ctx.secretStore.set(target.rcloneConfigSecretRef, JSON.stringify({ token } satisfies RcloneDriveConfig));
+    ctx.secretStore.set(target.rcloneConfigSecretRef, JSON.stringify(buildDriveConfig({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore }, token)));
     console.log('Connected.');
   });
 
@@ -1914,6 +1918,32 @@ program
 // Drive, then publish/pair/revoke), never touching any backup-domain code.
 
 program
+  .command('drive-oauth:set')
+  .description('Use your own Google OAuth app (type "Desktop app") for every Google Drive connection authorized from now on.')
+  .requiredOption('--client-id <id>')
+  .requiredOption('--client-secret <secret>')
+  .action((opts) => {
+    const ctx = buildContext();
+    setDriveOAuthClient({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore }, opts);
+    console.log('Saved. Reconnect each Google Drive account to start using it.');
+  });
+
+program
+  .command('drive-oauth:status')
+  .description('Show the configured Google OAuth client and which Drive connections use it.')
+  .action(() => {
+    console.log(JSON.stringify(driveOAuthClientStatusJson(buildContext()), null, 2));
+  });
+
+program
+  .command('drive-oauth:clear')
+  .action(() => {
+    const ctx = buildContext();
+    clearDriveOAuthClient({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore });
+    console.log('Removed. Already-connected accounts keep working as they are.');
+  });
+
+program
   .command('pocket:configure')
   .description('Configure (or reconfigure) Arkode Pocket: the Google Drive folder its snapshot is published to. Generates the Pocket device key on first use.')
   .requiredOption('--drive-remote-path <path>', 'e.g. "Arkode/Pocket"')
@@ -1958,9 +1988,11 @@ program
   .option('--token <json>', 'the OAuth token blob from `rclone authorize "drive"` (headless fallback)')
   .action(async (opts) => {
     const ctx = buildContext();
-    const token = opts.token ? (rcloneClient.extractTokenBlob(opts.token) ?? String(opts.token).trim()) : await rcloneClient.rcloneAuthorizeDrive({});
+    const token = opts.token
+      ? (rcloneClient.extractTokenBlob(opts.token) ?? String(opts.token).trim())
+      : await rcloneClient.rcloneAuthorizeDrive({ ...getDriveOAuthClient({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore }) });
     JSON.parse(token); // validate
-    setPocketDriveToken(ctx.secretStore, JSON.stringify({ token } satisfies RcloneDriveConfig));
+    setPocketDriveToken(ctx.secretStore, JSON.stringify(buildDriveConfig({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore }, token)));
     console.log('Connected.');
   });
 
@@ -2253,6 +2285,39 @@ function buildPocketPublishDeps(ctx: ReturnType<typeof buildContext>): RunPocket
 }
 
 /** JSON shape for GET /pocket/status and every mutating Pocket endpoint's response. */
+/** The saved Google OAuth client plus which Drive connections were authorized with it. */
+function driveOAuthClientStatusJson(ctx: ReturnType<typeof buildContext>) {
+  const client = getDriveOAuthClient({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore });
+  const summary = (label: string, raw: string | null) => {
+    let config: RcloneDriveConfig | null = null;
+    try {
+      config = raw ? (JSON.parse(raw) as RcloneDriveConfig) : null;
+    } catch {
+      // unreadable config counts as not connected
+    }
+    return { label, connected: config !== null, usesOwnClient: client !== null && config?.clientId === client.clientId };
+  };
+  const connections = [
+    ...ctx.clientsRepo
+      .listAll()
+      .flatMap((c) => ctx.replicationTargetsRepo.listByClient(c.id))
+      .filter((t) => t.provider === 'rclone_drive' && t.rcloneConfigSecretRef)
+      .map((t) =>
+        summary(
+          `Copia externa: ${ctx.clientsRepo.getById(t.clientId)?.name ?? t.clientId} (${t.content === 'db_dumps' ? 'bases de datos' : 'archivos'})`,
+          ctx.secretStore.get(t.rcloneConfigSecretRef!)
+        )
+      ),
+    ...ctx.vaultBackupTargetsRepo
+      .list()
+      .filter((t) => t.kind === 'google_drive' && t.rcloneConfigSecretRef)
+      .map((t) => summary(`Recuperación de Arkode: ${t.label ?? t.path}`, ctx.secretStore.get(t.rcloneConfigSecretRef!))),
+  ];
+  const pocket = getPocketDriveConfig(ctx.secretStore);
+  if (pocket) connections.push(summary('Arkode Pocket', JSON.stringify(pocket)));
+  return { configured: client !== null, clientId: client?.clientId ?? null, connections };
+}
+
 function pocketStatusJson(ctx: ReturnType<typeof buildContext>) {
   const state: PocketState | null = ctx.pocketStateRepo.get();
   return {
@@ -2926,17 +2991,16 @@ program
           ? 'Starting Google sign-in… open the link below in any browser on this machine, approve access, then return here.'
           : 'Opening Google sign-in… approve access in the browser, then return here.'
       );
+      const client =
+        opts.clientId && opts.clientSecret
+          ? { clientId: String(opts.clientId), clientSecret: String(opts.clientSecret) }
+          : getDriveOAuthClient({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore });
       const token = await rcloneClient.rcloneAuthorizeDrive({
-        clientId: opts.clientId,
-        clientSecret: opts.clientSecret,
+        ...client,
         noOpenBrowser: opts.openBrowser === false,
         onAuthUrl: (url) => console.log(`\n  ${url}\n`),
       });
-      const config: RcloneDriveConfig = { token };
-      if (opts.clientId && opts.clientSecret) {
-        config.clientId = opts.clientId;
-        config.clientSecret = opts.clientSecret;
-      }
+      const config: RcloneDriveConfig = { token, ...client };
       // requireDriveProvider() above + the repo's own create()-time validation guarantee this is set for a drive target.
       ctx.secretStore.set(target.rcloneConfigSecretRef!, JSON.stringify(config));
       console.log('Authorized. Run `replication:test` to verify.');
@@ -2961,7 +3025,7 @@ program
       requireDriveProvider(target.provider);
       const token = rcloneClient.extractTokenBlob(opts.token) ?? opts.token.trim();
       JSON.parse(token); // validate it parses
-      ctx.secretStore.set(target.rcloneConfigSecretRef!, JSON.stringify({ token } satisfies RcloneDriveConfig));
+      ctx.secretStore.set(target.rcloneConfigSecretRef!, JSON.stringify(buildDriveConfig({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore }, token)));
       console.log('Token stored. Run `replication:test` to verify.');
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
@@ -3169,6 +3233,37 @@ program
 
       if (req.method === 'GET' && pathname === '/status') {
         sendJson(res, 200, getDashboardStatus(ctx));
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/drive-oauth-client') {
+        sendJson(res, 200, driveOAuthClientStatusJson(ctx));
+        return;
+      }
+
+      // The UI needs the secret to run `rclone authorize` through the Tauri shell.
+      if (req.method === 'GET' && pathname === '/drive-oauth-client/credentials') {
+        sendJson(res, 200, { client: getDriveOAuthClient({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore }) });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/drive-oauth-client') {
+        try {
+          const body = await readJsonBody(req);
+          setDriveOAuthClient({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore }, {
+            clientId: String(body.clientId ?? ''),
+            clientSecret: String(body.clientSecret ?? ''),
+          });
+          sendJson(res, 200, driveOAuthClientStatusJson(ctx));
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/drive-oauth-client/remove') {
+        clearDriveOAuthClient({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore });
+        sendJson(res, 200, driveOAuthClientStatusJson(ctx));
         return;
       }
 
@@ -4295,11 +4390,7 @@ program
           }
           const token = rcloneClient.extractTokenBlob(String(body.token ?? '')) ?? String(body.token ?? '').trim();
           JSON.parse(token); // validate
-          const config: RcloneDriveConfig = { token };
-          if (body.clientId && body.clientSecret) {
-            config.clientId = String(body.clientId);
-            config.clientSecret = String(body.clientSecret);
-          }
+          const config = buildDriveConfig({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore }, token, body);
           ctx.secretStore.set(target.rcloneConfigSecretRef, JSON.stringify(config));
           sendJson(res, 200, { ok: true });
         } catch (err) {
@@ -4452,7 +4543,7 @@ program
           }
           const token = rcloneClient.extractTokenBlob(String(body.token ?? '')) ?? String(body.token ?? '').trim();
           JSON.parse(token); // validate the INNER oauth blob itself, not just the outer wrapper — same as vault-backup-target's own authorize route
-          setPocketDriveToken(ctx.secretStore, JSON.stringify({ token } satisfies RcloneDriveConfig));
+          setPocketDriveToken(ctx.secretStore, JSON.stringify(buildDriveConfig({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore }, token)));
           sendJson(res, 200, pocketStatusJson(ctx));
         } catch (err) {
           sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
@@ -5293,11 +5384,7 @@ program
           const body = await readJsonBody(req);
           const token = rcloneClient.extractTokenBlob(String(body.token ?? '')) ?? String(body.token ?? '').trim();
           JSON.parse(token); // validate
-          const config: RcloneDriveConfig = { token };
-          if (body.clientId && body.clientSecret) {
-            config.clientId = String(body.clientId);
-            config.clientSecret = String(body.clientSecret);
-          }
+          const config = buildDriveConfig({ settingsRepo: ctx.settingsRepo, secretStore: ctx.secretStore }, token, body);
           ctx.secretStore.set(target.rcloneConfigSecretRef!, JSON.stringify(config));
           sendJson(res, 200, { ok: true });
         } catch (err) {

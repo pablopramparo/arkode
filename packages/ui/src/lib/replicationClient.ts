@@ -1,6 +1,7 @@
 import { isTauri, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getApiBase } from './apiBase';
+import { fetchDriveOAuthClient } from './driveOAuthClient';
 
 export type ReplicationContent = 'restic_repo' | 'db_dumps';
 export type ReplicationProvider = 'rclone_drive' | 'rclone_sftp' | 'rclone_ftp';
@@ -175,7 +176,12 @@ export function canAuthorizeInApp(): boolean {
  * user finishes approving.
  */
 export async function authorizeDriveInApp(opts?: { noOpenBrowser?: boolean }): Promise<string> {
-  return invoke<string>('rclone_authorize_drive', { noOpenBrowser: opts?.noOpenBrowser ?? false });
+  const client = await fetchDriveOAuthClient();
+  return invoke<string>('rclone_authorize_drive', {
+    noOpenBrowser: opts?.noOpenBrowser ?? false,
+    clientId: client?.clientId ?? null,
+    clientSecret: client?.clientSecret ?? null,
+  });
 }
 
 /** Subscribe to the consent URL emitted during a `noOpenBrowser` authorize. Returns an unlisten fn. */
