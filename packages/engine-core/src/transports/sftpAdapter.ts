@@ -25,7 +25,7 @@ import type {
  * POSIX-style (forward slashes), matching how SFTP paths work regardless of
  * the remote host's own OS.
  */
-async function listRemoteTreeRecursive(
+export async function listRemoteTreeRecursive(
   client: SftpClient,
   remoteRootDir: string,
   currentDir: string,
@@ -37,7 +37,9 @@ async function listRemoteTreeRecursive(
     const relativePath = relativePrefix ? `${relativePrefix}/${entry.name}` : entry.name;
     if (entry.type === 'd') {
       const subEntries = await listRemoteTreeRecursive(client, remoteRootDir, `${currentDir}/${entry.name}`, relativePath);
-      results.push(...subEntries);
+      // Never `results.push(...subEntries)`: each element becomes a call argument,
+      // and a subtree of ~120k files overflows the stack.
+      for (const sub of subEntries) results.push(sub);
     } else if (entry.type === '-') {
       results.push({ relativePath, size: entry.size, modifiedAt: new Date(entry.modifyTime) });
     }

@@ -12,14 +12,16 @@ import type { FtpAdapter, FtpTransportConfig, RemoteFile, RemoteTreeEntry, Downl
  * conservative default as the SFTP side. relativePath is always
  * POSIX-style (forward slashes).
  */
-async function listRemoteTreeRecursive(client: Client, currentDir: string, relativePrefix: string): Promise<RemoteTreeEntry[]> {
+export async function listRemoteTreeRecursive(client: Client, currentDir: string, relativePrefix: string): Promise<RemoteTreeEntry[]> {
   const entries = await client.list(currentDir);
   const results: RemoteTreeEntry[] = [];
   for (const entry of entries) {
     const relativePath = relativePrefix ? `${relativePrefix}/${entry.name}` : entry.name;
     if (entry.type === FileType.Directory) {
       const subEntries = await listRemoteTreeRecursive(client, `${currentDir}/${entry.name}`, relativePath);
-      results.push(...subEntries);
+      // Never `results.push(...subEntries)`: each element becomes a call argument,
+      // and a subtree of ~120k files overflows the stack.
+      for (const sub of subEntries) results.push(sub);
     } else if (entry.type === FileType.File) {
       // basic-ftp leaves modifiedAt undefined whenever it can't parse the
       // server's LIST timestamp (e.g. the classic Unix ls -l format omits
