@@ -283,3 +283,65 @@ describe('replicateTarget', () => {
     expect(sync).not.toHaveBeenCalled();
   });
 });
+
+describe('replicateTarget: remote trash retention', () => {
+  const OLD = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString();
+
+  /** One finished run of `targetId` that started 5 days ago. */
+  function oldRun(ctx: TestContext, targetId: string, clientId: string): string {
+    const run = ctx.replicationRunsRepo.create({ targetId, clientId, trigger: 'scheduled', pid: process.pid });
+    ctx.replicationRunsRepo.markFinished(run.id, 'Success');
+    ctx.db.prepare('UPDATE replication_runs SET started_at = ? WHERE id = ?').run(OLD, run.id);
+    return run.id;
+  }
+
+  function withTrash(folders: () => string[]) {
+    const base = fakeRclone();
+    const purge = vi.fn(async (_o: { remotePath: string }) => {});
+    const listDirs = vi.fn(async () => folders());
+    return { purge, listDirs, ops: { ...base.ops, listDirs, purge } as RcloneOps };
+  }
+
+  it('keeps everything when no retention is set', async () => {
+    const ctx = createTestContext();
+    const { client, target } = seedResticTarget(ctx);
+    const old = oldRun(ctx, target.id, client.id);
+    const { ops, listDirs, purge } = withTrash(() => [old]);
+
+    await replicateTarget(deps(ctx, { rcloneOverride: ops }), target.id, { trigger: 'manual' });
+    expect(listDirs).not.toHaveBeenCalled();
+    expect(purge).not.toHaveBeenCalled();
+  });
+
+  it("purges only this target's runs older than the limit", async () => {
+    const ctx = createTestContext();
+    const { client, target } = seedResticTarget(ctx);
+    ctx.replicationTargetsRepo.update(target.id, { trashRetentionDays: 3 });
+    const old = oldRun(ctx, target.id, client.id);
+    const recent = ctx.replicationRunsRepo.create({ targetId: target.id, clientId: client.id, trigger: 'manual', pid: process.pid });
+    ctx.replicationRunsRepo.markFinished(recent.id, 'Success');
+    const other = ctx.replicationTargetsRepo.create({
+      clientId: client.id, content: 'db_dumps', provider: 'rclone_drive', remotePath: 'arkode/dumps',
+      rcloneConfigSecretRef: 'repl:cfg', encryptWithCrypt: false, cryptPasswordSecretRef: null,
+    });
+    const foreign = oldRun(ctx, other.id, client.id);
+    const { ops, purge } = withTrash(() => [old, recent.id, foreign, 'something-else']);
+
+    const result = await replicateTarget(deps(ctx, { rcloneOverride: ops }), target.id, { trigger: 'manual' });
+    expect(result.status).toBe('Success');
+    expect(purge.mock.calls.map((c) => c[0].remotePath)).toEqual([`arkode/_trash/${old}`]);
+  });
+
+  it('a failed purge leaves the sync as a Warning', async () => {
+    const ctx = createTestContext();
+    const { client, target } = seedResticTarget(ctx);
+    ctx.replicationTargetsRepo.update(target.id, { trashRetentionDays: 0 });
+    const old = oldRun(ctx, target.id, client.id);
+    const { ops, purge } = withTrash(() => [old]);
+    purge.mockRejectedValue(new Error('denied'));
+
+    const result = await replicateTarget(deps(ctx, { rcloneOverride: ops }), target.id, { trigger: 'manual' });
+    expect(result.status).toBe('Warning');
+    expect(result.message).toMatch(/denied/);
+  });
+});

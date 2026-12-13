@@ -31,7 +31,9 @@ export interface FileBackupMaintenanceOutcome {
 // Hardcoded for this first increment rather than user-configurable — not
 // worth a settings UI for a need nobody has expressed yet. Revisit if it
 // ever needs to vary per client/repository.
-const PRUNE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+// Daily: a forgotten snapshot's data only disappears from disk on prune, so
+// this interval is added to whatever retention a task promises.
+const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const CHECK_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
 
 // Per the user's explicit instruction for this first increment. Verified in

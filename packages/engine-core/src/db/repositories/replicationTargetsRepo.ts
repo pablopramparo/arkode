@@ -19,6 +19,7 @@ interface ReplicationTargetRow {
   encrypt_with_crypt: number;
   crypt_password_secret_ref: string | null;
   enabled: number;
+  trash_retention_days: number | null;
   last_replicated_at: string | null;
   last_status: string | null;
   last_error: string | null;
@@ -40,6 +41,7 @@ function toDomain(row: ReplicationTargetRow): ReplicationTarget {
     encryptWithCrypt: row.encrypt_with_crypt === 1,
     cryptPasswordSecretRef: row.crypt_password_secret_ref,
     enabled: row.enabled === 1,
+    trashRetentionDays: row.trash_retention_days,
     lastReplicatedAt: row.last_replicated_at,
     lastStatus: (row.last_status as ReplicationLastStatus | null) ?? null,
     lastError: row.last_error,
@@ -64,6 +66,7 @@ export interface CreateReplicationTargetInput {
 export interface UpdateReplicationTargetInput {
   remotePath?: string;
   enabled?: boolean;
+  trashRetentionDays?: number | null;
 }
 
 export interface ReplicationTargetsRepo {
@@ -193,6 +196,10 @@ export function createReplicationTargetsRepo(db: Database): ReplicationTargetsRe
       if (input.enabled !== undefined) {
         sets.push('enabled = @enabled');
         params.enabled = input.enabled ? 1 : 0;
+      }
+      if (input.trashRetentionDays !== undefined) {
+        sets.push('trash_retention_days = @trashRetentionDays');
+        params.trashRetentionDays = input.trashRetentionDays;
       }
       if (sets.length === 0) return;
       sets.push(`updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`);

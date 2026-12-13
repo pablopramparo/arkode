@@ -9,7 +9,7 @@ import { checkRepositoryLock, recoverStaleRepositoryRuns } from '../fileBackup/l
 import { isStaleInProgressRun } from '../util/processIdentity.js';
 import type { SecretStore } from '../secrets/types.js';
 import { listSnapshots } from '../fileBackup/restic/resticClient.js';
-import { rcloneSync, withRcloneConfig } from './rcloneClient.js';
+import { rcloneListDirs, rclonePurge, rcloneSync, withRcloneConfig } from './rcloneClient.js';
 import { captureSftpHostKeys, formatHostKeyFingerprints } from './sftpHostKeyCapture.js';
 import type { RcloneDriveConfig, ReplicationTarget, ReplicationTrigger, ResolvedRcloneRemote } from './types.js';
 
@@ -17,6 +17,9 @@ import type { RcloneDriveConfig, ReplicationTarget, ReplicationTrigger, Resolved
 export interface RcloneOps {
   withRcloneConfig: typeof withRcloneConfig;
   sync: typeof rcloneSync;
+  /** Only needed by targets with trashRetentionDays. */
+  listDirs?: typeof rcloneListDirs;
+  purge?: typeof rclonePurge;
 }
 
 export interface ReplicateTargetDeps extends RepositoryLockDeps {
@@ -157,7 +160,7 @@ export async function replicateTarget(
   targetId: string,
   opts: ReplicateTargetOptions
 ): Promise<ReplicateTargetResult> {
-  const rclone: RcloneOps = deps.rcloneOverride ?? { withRcloneConfig, sync: rcloneSync };
+  const rclone: RcloneOps = deps.rcloneOverride ?? { withRcloneConfig, sync: rcloneSync, listDirs: rcloneListDirs, purge: rclonePurge };
 
   const target = deps.replicationTargetsRepo.getById(targetId);
   if (!target) throw new Error(`Replication target ${targetId} not found.`);
@@ -250,16 +253,23 @@ export async function replicateTarget(
   try {
     if (preflight) await preflight();
 
-    const result = await rclone.withRcloneConfig(target, remote, cryptPassword, (configPath, remoteSection) =>
-      rclone.sync({
+    const result = await rclone.withRcloneConfig(target, remote, cryptPassword, async (configPath, remoteSection) => {
+      const synced = await rclone.sync({
         configPath,
         remoteSection,
         source,
         remotePath: target.remotePath,
         backupDir: `${remoteSection}:arkode/_trash/${run.id}`,
         extraArgs,
-      })
-    );
+      });
+      // A failed purge doesn't undo a good sync: it is reported as a warning.
+      try {
+        await purgeExpiredTrash(deps, rclone, target, configPath, remoteSection);
+      } catch (err) {
+        synced.warnings.push(`Could not empty the old remote trash: ${msg(err)}`);
+      }
+      return synced;
+    });
 
     const status: 'Success' | 'Warning' = result.warnings.length > 0 ? 'Warning' : 'Success';
     deps.replicationRunsRepo.markFinished(run.id, status, {
@@ -289,6 +299,28 @@ export async function replicateTarget(
     deps.replicationRunsRepo.markFinished(run.id, 'Failed', { errorMessage: m });
     deps.replicationTargetsRepo.recordResult(targetId, 'Failed', m);
     return { ran: true, status: 'Failed', runId: run.id, message: m };
+  }
+}
+
+/**
+ * Deletes for good the arkode/_trash/<run> folders of this target's own runs
+ * that are older than its trashRetentionDays. Other targets may share the same
+ * _trash folder, so anything that isn't one of these runs is left alone.
+ */
+async function purgeExpiredTrash(
+  deps: ReplicateTargetDeps,
+  rclone: RcloneOps,
+  target: ReplicationTarget,
+  configPath: string,
+  remoteSection: string
+): Promise<void> {
+  if (target.trashRetentionDays == null || !rclone.listDirs || !rclone.purge) return;
+  const folders = await rclone.listDirs({ configPath, remoteSection, remotePath: 'arkode/_trash' });
+  const cutoff = Date.now() - target.trashRetentionDays * 24 * 60 * 60 * 1000;
+  for (const folder of folders) {
+    const old = deps.replicationRunsRepo.getById(folder);
+    if (!old || old.targetId !== target.id || new Date(old.startedAt).getTime() > cutoff) continue;
+    await rclone.purge({ configPath, remoteSection, remotePath: `arkode/_trash/${folder}` });
   }
 }
 

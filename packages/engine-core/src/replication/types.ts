@@ -39,6 +39,8 @@ export interface ReplicationTarget {
   /** SecretStore ref for the rclone `crypt` password. Non-null iff encryptWithCrypt. */
   cryptPasswordSecretRef: string | null;
   enabled: boolean;
+  /** Days that files removed from the mirror stay under arkode/_trash before being deleted for good. null = kept forever. */
+  trashRetentionDays: number | null;
   lastReplicatedAt: string | null;
   lastStatus: ReplicationLastStatus | null;
   lastError: string | null;

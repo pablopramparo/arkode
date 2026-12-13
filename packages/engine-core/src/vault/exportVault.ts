@@ -832,6 +832,7 @@ export function importVaultBuffer(deps: VaultBackupDeps, buf: Buffer, password: 
             deps.replicationTargetsRepo.setSftpHostKey(created.id, rt.sftpHostKey, rt.sftpHostKeyFingerprint);
           }
           if (!rt.enabled) deps.replicationTargetsRepo.update(created.id, { enabled: false });
+          if (rt.trashRetentionDays != null) deps.replicationTargetsRepo.update(created.id, { trashRetentionDays: rt.trashRetentionDays });
           result.replicationTargetsCreated++;
         }
 

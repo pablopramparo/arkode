@@ -2311,7 +2311,7 @@ function driveOAuthClientStatusJson(ctx: ReturnType<typeof buildContext>) {
     ...ctx.vaultBackupTargetsRepo
       .list()
       .filter((t) => t.kind === 'google_drive' && t.rcloneConfigSecretRef)
-      .map((t) => summary(`Recuperación de Arkode: ${t.label ?? t.path}`, ctx.secretStore.get(t.rcloneConfigSecretRef!))),
+      .map((t) => summary(`Recuperación de Arkode: ${t.label ?? t.remotePath}`, ctx.secretStore.get(t.rcloneConfigSecretRef!))),
   ];
   const pocket = getPocketDriveConfig(ctx.secretStore);
   if (pocket) connections.push(summary('Arkode Pocket', JSON.stringify(pocket)));
@@ -3099,6 +3099,20 @@ program
   .action(async (targetId) => {
     const ctx = buildContext();
     ctx.replicationTargetsRepo.update(targetId, { enabled: false });
+    console.log(JSON.stringify(ctx.replicationTargetsRepo.getById(targetId)));
+  });
+
+program
+  .command('replication:trash <targetId> <days>')
+  .description('Delete for good, after <days>, what the mirror removed from the remote (arkode/_trash). "off" keeps it forever.')
+  .action(async (targetId, days) => {
+    const ctx = buildContext();
+    const trashRetentionDays = days === 'off' ? null : Number(days);
+    if (trashRetentionDays !== null && (!Number.isInteger(trashRetentionDays) || trashRetentionDays < 0)) {
+      throw new Error('<days> must be a whole number (0 or more) or "off".');
+    }
+    if (!ctx.replicationTargetsRepo.getById(targetId)) throw new Error('No replication target with that id.');
+    ctx.replicationTargetsRepo.update(targetId, { trashRetentionDays });
     console.log(JSON.stringify(ctx.replicationTargetsRepo.getById(targetId)));
   });
 

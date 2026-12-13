@@ -317,6 +317,35 @@ export async function rcloneLsf(opts: {
   }
 }
 
+/** Folder names directly under `remotePath`. [] when it doesn't exist yet. */
+export async function rcloneListDirs(opts: { configPath: string; remoteSection: string; remotePath: string }): Promise<string[]> {
+  try {
+    const { stdout } = await execFileAsync(
+      resolveRclonePath(),
+      ['lsf', `${opts.remoteSection}:${opts.remotePath}`, '--config', opts.configPath, '--dirs-only'],
+      { windowsHide: true, maxBuffer: 16 * 1024 * 1024 }
+    );
+    return stdout.split(/\r?\n/).map((l) => l.trim().replace(/\/$/, '')).filter(Boolean);
+  } catch (err) {
+    const e = err as ExecErrorWithOutput;
+    if (/directory not found|not found|doesn't exist/i.test(`${e.stderr ?? ''}${e.message ?? ''}`)) return [];
+    throw new Error(rcloneErrorMessage(err, 'lsf'));
+  }
+}
+
+/** `rclone purge` of one folder. Skips Google Drive's own trash, so the files are really gone. */
+export async function rclonePurge(opts: { configPath: string; remoteSection: string; remotePath: string }): Promise<void> {
+  try {
+    await execFileAsync(
+      resolveRclonePath(),
+      ['purge', `${opts.remoteSection}:${opts.remotePath}`, '--config', opts.configPath, '--drive-use-trash=false'],
+      { windowsHide: true }
+    );
+  } catch (err) {
+    throw new Error(rcloneErrorMessage(err, 'purge'));
+  }
+}
+
 /** `rclone deletefile <remoteSection>:<remoteFile>` — deletes one remote file (used for remote retention). */
 export async function rcloneDeleteFile(opts: {
   configPath: string;
